@@ -655,7 +655,7 @@
         const { error } = await sb.auth.signInWithPassword({ email, password });
         btns.forEach(b => { b.disabled = false; });
         if (error) { note.textContent = /invalid/i.test(error.message) ? 'המייל או הסיסמה לא נכונים. אם עוד לא קבעתם סיסמה, היכנסו פעם אחת עם קישור וקבעו אותה בהגדרות.' : 'הכניסה נכשלה. נסו שוב.'; return; }
-        location.reload();
+        note.textContent = 'נכנסת. טוען...';
         return;
       }
       note.textContent = 'שולח...';
@@ -697,7 +697,21 @@
       await loadScript(SUPABASE_JS);
       sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
       ({ data: { session } } = await sb.auth.getSession());
-      if (!session) { renderLogin(); sb.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_IN' && s) location.reload(); }); return; }
+      if (!session) {
+        renderLogin();
+        // אחרי כניסה ממשיכים פנימה בלי לטעון מחדש: עובד גם בדפדפן שלא שומר נתונים
+        let entered = false;
+        sb.auth.onAuthStateChange((ev, s) => {
+          if (ev !== 'SIGNED_IN' || !s || entered) return;
+          entered = true;
+          session = s;
+          setTimeout(async () => {
+            try { await loadLive(); applyTheme(); render(); window.addEventListener('hashchange', render); }
+            catch (err) { root.innerHTML = `<div class="login"><div class="card"><h1>לא הצלחנו להתחבר</h1><p class="muted">${esc(err.message || 'נסו שוב.')}</p></div></div>`; }
+          }, 0);
+        });
+        return;
+      }
       await loadLive();
       applyTheme();
       render();
