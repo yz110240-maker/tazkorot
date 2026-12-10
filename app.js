@@ -666,7 +666,8 @@
     });
   }
   async function loadLive() {
-    let { data: mem } = await sb.from('members').select('role, workspace:workspaces(id, name, settings)').limit(1);
+    let { data: mem, error: memErr } = await sb.from('members').select('role, workspace:workspaces(id, name, settings)').limit(1);
+    if (memErr) throw memErr;
     if (!mem || !mem.length) {
       const { error } = await sb.rpc('create_workspace', { p_name: BP.name });
       if (error) throw error;
@@ -695,7 +696,15 @@
     root.innerHTML = '<div class="login"><p class="muted">טוען...</p></div>';
     try {
       await loadScript(SUPABASE_JS);
-      sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
+      // זיכרון הכניסה: קודם בזיכרון של הדף, ובנוסף בדפדפן אם הוא מרשה.
+      // ככה הכניסה עובדת גם בדפדפן שחוסם או מוחק שמירת נתונים.
+      const memStore = {};
+      const authStorage = {
+        getItem: k => { if (k in memStore) return memStore[k]; try { return localStorage.getItem(k); } catch { return null; } },
+        setItem: (k, v) => { memStore[k] = v; try { localStorage.setItem(k, v); } catch { /* הדפדפן חוסם */ } },
+        removeItem: k => { delete memStore[k]; try { localStorage.removeItem(k); } catch { /* הדפדפן חוסם */ } }
+      };
+      sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { storage: authStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
       ({ data: { session } } = await sb.auth.getSession());
       if (!session) {
         renderLogin();
@@ -717,6 +726,15 @@
       render();
       window.addEventListener('hashchange', render);
     } catch (err) {
+      // הכניסה לא תקפה (למשל פגה או נמחקה בדפדפן): חוזרים למסך הכניסה במקום להיתקע
+      if (sb && /permission denied|JWT|not signed in/i.test(err.message || '')) {
+        try { await sb.auth.signOut({ scope: 'local' }); } catch { /* ריק */ }
+        renderLogin();
+        const n = root.querySelector('[data-login-note]');
+        if (n) n.textContent = 'צריך להיכנס שוב.';
+        sb.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_IN' && s) setTimeout(async () => { session = s; try { await loadLive(); applyTheme(); render(); window.addEventListener('hashchange', render); } catch (e2) { root.innerHTML = `<div class="login"><div class="card"><h1>לא הצלחנו להתחבר</h1><p class="muted">${esc(e2.message || '')}</p></div></div>`; } }, 0); });
+        return;
+      }
       root.innerHTML = `<div class="login"><div class="card"><h1>לא הצלחנו להתחבר</h1><p class="muted">${esc(err.message || 'בדקו את החיבור לאינטרנט ונסו שוב.')}</p></div></div>`;
     }
   }
